@@ -1,0 +1,8 @@
+.data/
+.remember
+init.md
+__pycache__/
+*.pyc
+*.db
+.pytest_cache/
+*.log

@@ -1,0 +1,4 @@
+fastmcp>=2.0.0
+asyncssh>=2.14.0
+aiosqlite>=0.20.0
+requests>=2.31.0
