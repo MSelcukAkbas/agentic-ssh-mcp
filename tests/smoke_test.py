@@ -147,6 +147,24 @@ async def main() -> None:
         print(f"   [OK] background job_id={data5['job_id']}  initial_status={data5['status']}")
         passed += 1
 
+        # ------------------------------------------------------ Test 7: ssh_execute without password
+        print("[7] ssh_execute without password (public key / ssh-agent) ...")
+        result6 = await client.call_tool(
+            "ssh_execute",
+            {
+                "host": "198.51.100.1",
+                "username": "test",
+                "command": "echo public_key_test",
+                "timeout": 5,
+            },
+        )
+        data6 = result6.data
+        assert data6.get("job_id"), f"Expected job_id, got: {data6}"
+        assert data6.get("status") in ("failed", "timeout"), f"Expected failed/timeout, got: {data6}"
+        assert "tail" in data6, f"Expected tail on failure, got: {data6}"
+        print(f"   [OK] job_id={data6['job_id']} status={data6['status']} (successfully tried without password)")
+        passed += 1
+
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     if failed:
         sys.exit(1)

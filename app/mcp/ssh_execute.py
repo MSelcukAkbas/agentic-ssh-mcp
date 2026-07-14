@@ -18,8 +18,8 @@ def register(mcp: FastMCP, job_manager, repo) -> None:
     async def ssh_execute(
         host: str,
         username: str,
-        password: str,
         command: str,
+        password: Optional[str] = None,
         timeout: Optional[int] = None,
         background: bool = False,
         summary: SummaryOptions = Field(default_factory=SummaryOptions),

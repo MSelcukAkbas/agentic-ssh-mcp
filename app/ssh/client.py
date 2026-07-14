@@ -9,8 +9,8 @@ from app.core.models import JobStatus, SSHResult
 async def run_command(
     host: str,
     username: str,
-    password: str,
     command: str,
+    password: Optional[str] = None,
     timeout: Optional[int] = None,
     hard_cap: int = 30,
 ) -> SSHResult:

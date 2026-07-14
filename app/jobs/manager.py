@@ -24,8 +24,8 @@ class JobManager:
         job_id: str,
         host: str,
         username: str,
-        password: str,
         command: str,
+        password: Optional[str],
         timeout: Optional[int],
     ) -> None:
         """Core SSH execution that writes results to the DB."""
@@ -91,15 +91,15 @@ class JobManager:
         self,
         host: str,
         username: str,
-        password: str,
         command: str,
+        password: Optional[str] = None,
         timeout: Optional[int] = None,
         summary_req: Optional[SummaryRequest] = None,
     ) -> dict[str, Any]:
         job_id = self._new_job_id()
         await self._repo.create_job(job_id, host, username, command, is_background=False)
 
-        await self._execute(job_id, host, username, password, command, timeout)
+        await self._execute(job_id, host, username, command, password, timeout)
 
         return await self._build_response(
             job_id, host, username, command, summary_req, is_background=False
@@ -109,8 +109,8 @@ class JobManager:
         self,
         host: str,
         username: str,
-        password: str,
         command: str,
+        password: Optional[str] = None,
         timeout: Optional[int] = None,
     ) -> dict[str, Any]:
         job_id = self._new_job_id()
@@ -118,7 +118,7 @@ class JobManager:
 
         async def _bg() -> None:
             try:
-                await self._execute(job_id, host, username, password, command, timeout)
+                await self._execute(job_id, host, username, command, password, timeout)
             except Exception as exc:
                 await self._repo.update_job_status(job_id, JobStatus.FAILED, exit_code=None)
 
