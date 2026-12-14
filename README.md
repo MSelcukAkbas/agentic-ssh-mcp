@@ -1,178 +1,136 @@
-# SSH MCP Tool Suite
+# agentic-ssh-mcp
 
-SSH MCP Tool Suite, Kubernetes pod logları, veritabanı hataları ve sistem çıktılarının SSH üzerinden güvenli bir şekilde çalıştırılmasını, yerel LLM (Ollama/phi3/gemma) entegrasyonu ile akıllıca özetlenmesini sağlayan ve Model Context Protocol (MCP) standartlarına tam uyumlu geliştirilmiş **production-ready** bir araç setidir.
+Claude gibi yapay zekâ ajanlarının uzak sunucularda SSH ile komut çalıştırmasını sağlayan bir MCP sunucusu.
 
-Bu suite, büyük komut çıktılarının LLM context penceresini şişirmesini önlemek amacıyla **"Consistency Contract"** ve **"Authority Tagging"** mimari prensipleri doğrultusunda optimize edilmiştir.
+Ajan bir sunucuda komut çalıştırınca çıktı çoğu zaman binlerce satır olur ve hepsi modelin bağlamına dolar. Bu sunucu çıktıyı doğrudan döndürmez. Önce işin durumunu ve kısa bir özetini verir; tam çıktı gerekirse ayrıca istenir. Böylece uzun log'lar, Kubernetes pod çıktıları ya da hata dökümleri bağlamı şişirmez.
 
----
+## Ne yapar
 
-## 🚀 Öne Çıkan Özellikler
+- **Komut çalıştırır.** Parola, SSH anahtarı ya da ssh-agent ile bağlanır. Komut beklenerek ya da arka planda çalışabilir.
+- **Çıktıyı ayrı tutar.** `ssh_execute` ve `check_job_status` ham `stdout`/`stderr` döndürmez. Tam çıktı `get_job_output` ile alınır.
+- **Hata olunca son satırları ekler.** Komut başarısız olursa çıktının son 50 karakteri `tail` alanında gelir.
+- **Log özetler.** İki seviye var:
+  - `basic`: Tekrarlayan satırları ve zaman damgalarını sadeleştirip hata kalıplarını gruplar. Ek bir şey gerektirmez.
+  - `extreme`: `basic` sonucunu yerel bir dil modeline (Ollama, varsayılan `phi3:mini`) verip 2-3 cümlelik özet çıkarır. Ollama kapalıysa kendiliğinden `basic`'e döner.
+- **Geçmişi saklar.** Her iş ve çıktısı yerel bir SQLite veritabanına yazılır. Bir sunucuda daha önce neler çalıştığı `get_ssh_history` ile görülür.
+- **Parolaları maskeler.** İstek kayıtlarında `password`, `token`, `secret` gibi alanlar `***` olarak saklanır.
 
-- **Hafif Context Tasarımı (Zero-Bloat):** `ssh_execute` ve `check_job_status` araçları varsayılan olarak ham `stdout` ve `stderr` alanlarını döndürmez. Böylece model context'i şişmez.
-- **Ham Çıktı Ayrımı (Separate Data Plane):** Komut loglarının tamamını çekmek için bağımsız bir `get_job_output` aracı kullanılır.
-- **Consistency Contract (Tutarlılık Sözleşmesi):** Modelin akıl yürütmesini ("reasoning") stabilize etmek için her veri çıktısı kendi kaynağını (`source`) ve veri güncelliği/otorite rolünü (`authority`) etiketler:
-  - Canlı veriler: `authority: "primary"`
-  - Durum kopyası verileri: `authority: "replica"`
-  - Sabit statik çıktılar: `authority: "snapshot"`
-- **Otomatik Hata Yolu (Tail on Error):** Komut veya bağlantı hatası oluştuğunda son 50 karakterlik log çıktısı (`tail`) çıktıya otomatik olarak eklenir. Başarılı çıktılarda bu yük oluşmaz.
-- **İki Aşamalı Akıllı Log Özetleme (Two-Stage Log Summarization Pipeline):**
-  - **Aşama 1: Deterministik Temizleme ve Sıkıştırma (Basic - Ollama Bağımsız):** Tüm süreçlerde ilk adım olarak çalışır. Loglardaki kronik restart döngülerini tespit eder, zaman damgalarını sadeleştirir ve kritik log kalıplarını regex ile deterministik olarak gruplayıp sıkıştırır. Ollama gerektirmez ve sunucu her koşulda bu seviyeyi çalıştırır.
-  - **Aşama 2: Semantik Analiz ve LLM Özetleme (Extreme - Ollama Opsiyonel):** İlk aşamadan geçen sıkıştırılmış ve temizlenmiş log verisi, eğer Ollama sunucusu aktifse yerel LLM modellerine (`gemma:2b`, `phi3:mini`) girdi olarak verilir ve semantik bir özet analiz raporu üretilir. Ollama erişilemez durumdaysa bu aşama pas geçilerek Aşama 1 çıktısı korunur.
-- **Asenkron Çalışma Desteği:** Uzun süren işler (background=True) asenkron başlatılıp daha sonra sorgulanabilir.
-- **Güvenlik (Password Masking):** request_log kayıtlarında şifreler otomatik olarak maskelenir (`***`).
+Her yanıtta `source` ve `authority` alanları bulunur. Model böylece verinin nereden geldiğini ayırt edebilir: canlı çalıştırma sonucu (`primary`), veritabanındaki durum (`replica`) ya da kaydedilmiş tam çıktı (`snapshot`).
 
----
+## Kurulum
 
-## 📂 Dizin Yapısı
+Python 3.10 veya üstü gerekir.
 
-```
-SshTool/
-├── app/
-│   ├── core/         — Temel yapılandırma ve Pydantic veri modelleri
-│   ├── db/           — SQLite veritabanı bağlantısı ve Repository katmanı
-│   ├── jobs/         — SSH çalıştırma motoru ve JobManager servisi
-│   ├── mcp/          — MCP araçlarının (ssh_execute, job_status, ssh_history) tanımları
-│   ├── ssh/          — Paramiko tabanlı SSH Client katmanı
-│   ├── summarizer/   — Ollama entegrasyonu ve log özetleme servisi
-│   └── main.py       — FastMCP sunucusu başlangıç noktası
-├── tests/
-│   └── smoke_test.py — Otomatik API ve senaryo doğrulama testleri
-└── requirements.txt  — Bağımlılık listesi
-```
-
----
-
-## 🛠️ Kurulum ve Çalıştırma
-
-### Gereksinimler
-- Python 3.10+
-- SQLite3
-- Yerel Ollama Çalışma Ortamı (Opsiyonel, özetleme için `phi3:mini` veya `gemma:2b` gereklidir)
-
-### Bağımlılıkların Yüklenmesi
 ```bash
+git clone https://github.com/MSelcukAkbas/agentic-ssh-mcp.git
+cd agentic-ssh-mcp
 pip install -r requirements.txt
 ```
 
-### MCP Sunucusunun Çalıştırılması
-Sunucuyu doğrudan çalıştırmak için:
+Sunucuyu depo klasöründen başlatın:
+
 ```bash
-python app/main.py
+python -m app.main
 ```
 
-Claude Desktop veya diğer MCP istemcilerine entegre etmek için `mcp_config.json` veya benzeri yapılandırma dosyasına şu satırı ekleyebilirsiniz:
+`python app/main.py` çalışmaz; modül olarak başlatılmalı.
+
+### Claude Code'a eklemek
+
+```bash
+claude mcp add ssh -e PYTHONPATH=/yol/agentic-ssh-mcp -- python -m app.main
+```
+
+### Claude Desktop ve diğer istemciler
+
 ```json
 {
   "mcpServers": {
-    "ssh-tool": {
+    "ssh": {
       "command": "python",
-      "args": ["C:\\path\\to\\SshTool\\app\\main.py"]
+      "args": ["-m", "app.main"],
+      "env": {
+        "PYTHONPATH": "C:\\yol\\agentic-ssh-mcp",
+        "SSH_MCP_DB": "C:\\yol\\agentic-ssh-mcp\\.data\\ssh_mcp.db"
+      }
     }
   }
 }
 ```
 
----
+### Ayarlar
 
-## 🔌 MCP Araçları (MCP Tools Contract)
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `SSH_MCP_DB` | `./.data/ssh_mcp.db` | İş geçmişinin tutulduğu SQLite dosyası |
+| `OLLAMA_URL` | `http://localhost:11434/api/generate` | Ollama adresi |
+| `OLLAMA_MODEL` | `phi3:mini` | `extreme` özet için kullanılan model |
 
-### 1. `ssh_execute`
-Uzak sunucuda SSH üzerinden komut çalıştırır.
+Ollama isteğe bağlıdır. Sunucu açılırken Ollama'ya ulaşamazsa uyarı yazar ve yalnız `basic` özetle çalışmaya devam eder. Model, 10 dakika kullanılmazsa bellekten boşaltılır.
 
-*   **Parametreler:**
-    - `host` (str): Sunucu adresi.
-    - `username` (str): SSH kullanıcı adı.
-    - `password` (str): SSH şifresi.
-    - `command` (str): Çalıştırılacak shell komutu.
-    - `timeout` (Optional[int]): Zaman aşımı (saniye).
-    - `background` (bool): Arka planda (asenkron) çalıştırma seçeneği.
-    - `summary` (SummaryOptions): Özetleme seçenekleri.
+## Araçlar
 
-*   **Çıktı (Başarılı):**
-    ```json
-    {
-      "job_id": "5e01f600-...",
-      "status": "success",
-      "exit_code": 0,
-      "summary": "Komut başarıyla tamamlandı.",
-      "details_available": true,
-      "source": "execution",
-      "authority": "primary"
-    }
-    ```
+### `ssh_execute`
 
----
+Uzak sunucuda komut çalıştırır.
 
-### 2. `check_job_status`
-Bir işin durumunu ve veritabanı güncelliğini sorgular.
+| Parametre | Tür | Açıklama |
+|---|---|---|
+| `host` | str | Sunucu adresi |
+| `username` | str | SSH kullanıcısı |
+| `command` | str | Çalıştırılacak komut |
+| `password` | str, isteğe bağlı | Verilmezse SSH anahtarı / ssh-agent denenir |
+| `timeout` | int, isteğe bağlı | Saniye; varsayılan 30 |
+| `background` | bool | `true` ise hemen `job_id` döner |
+| `summary` | `{enabled, mode}` | `mode`: `basic` veya `extreme` |
 
-*   **Parametreler:**
-    - `job_id` (str)
-    - `summary` (SummaryOptions)
-
-*   **Çıktı (Başarısız/Hata Durumu - Otomatik Tail):**
-    ```json
-    {
-      "job_id": "5e01f600-...",
-      "status": "failed",
-      "exit_code": 127,
-      "summary": "...",
-      "tail": "sh: docker-compose: command not found",
-      "details_available": true,
-      "source": "status",
-      "authority": "replica",
-      "created_at": "...",
-      "started_at": "...",
-      "finished_at": "..."
-    }
-    ```
-
----
-
-### 3. `get_job_output`
-Belirtilen işin ürettiği tam `stdout` ve `stderr` çıktı loglarını getirir.
-
-*   **Parametreler:**
-    - `job_id` (str)
-
-*   **Çıktı:**
-    ```json
-    {
-      "job_id": "5e01f600-...",
-      "stdout": "Ham çıktı logları...",
-      "stderr": "Ham hata logları...",
-      "source": "output",
-      "authority": "snapshot"
-    }
-    ```
-
----
-
-### 4. `get_ssh_history`
-Belirtilen host/kullanıcı ikilisine ait geçmiş iş kayıtlarını listeler.
-
----
-
-## 🧪 Testler
-
-Uygulanan tüm girdi/çıktı davranışlarını ve API sözleşmelerini doğrulamak için smoke testleri çalıştırabilirsiniz:
-
-```bash
-python tests/smoke_test.py
+```json
+{
+  "job_id": "5e01f600-...",
+  "status": "done",
+  "exit_code": 0,
+  "summary": "...",
+  "details_available": true,
+  "source": "execution",
+  "authority": "primary"
+}
 ```
 
-Test suite şu doğrulamaları kapsar:
-1. Şifrelerin `request_log` içerisinde maskelenerek güvenli şekilde kaydedilmesi.
-2. `ssh_execute` ve `check_job_status` çıktılarında `stdout`/`stderr` alanlarının dönmediğinin doğrulanması.
-3. Hata durumlarında `tail` alanının otomatik olarak eklendiğinin kontrolü.
-4. `source` ve `authority` etiketlerinin tutarlılığı.
-5. Asenkron iş akışları ve çıktı alma araçlarının (`get_job_output`) entegrasyonu.
+### `check_job_status`
 
----
+Bir işin durumunu, zamanlarını ve özetini verir. Hata varsa `tail` alanı eklenir.
 
-## 🚀 Ollama Başlangıç Kontrolü & Fallback
+### `get_job_output`
 
-MCP sunucusu başlatılırken (lifespan startup), yerel Ollama sunucusu ve hedeflenen LLM modelinin varlığı otomatik olarak test edilir:
-- **Model ve Bağlantı Doğrulama:** Ollama `/api/tags` endpoint'i üzerinden tüm yüklü modeller çekilir ve yapılandırılan modelin (örn. `gemma:2b` veya `phi3:mini`) indirilmiş olup olmadığı denetlenir.
-- **Hata Toleransı (Resilient Startup):** Eğer Ollama sunucusu kapalıysa ya da yapılandırılan model yüklü değilse, sunucu **çökmez**. Terminale/stderr konsoluna detaylı bir `WARNING` uyarısı basılır ve sunucu başarıyla ayağa kalkar.
-- **Otomatik Basic Fallback:** Ollama'ya erişilemediği durumlarda, `extreme` özetleme istekleri geldiğinde sistem otomatik olarak regex/kod tabanlı `basic` özetleyiciye fallback yapar. Çıktıdaki `summary_mode` alanı `"basic"` olarak işaretlenir.
+Bir işin tam `stdout` ve `stderr` çıktısını verir.
+
+### `get_ssh_history`
+
+Bir sunucu ve kullanıcı için geçmiş işleri yeniden eskiye listeler.
+
+## Güvenlik notu
+
+Sunucu anahtarı doğrulaması kapalıdır (`known_hosts=None`). Bu, ilk bağlantıda onay istememek için bilerek yapıldı; ama ortadaki adam saldırısına karşı koruma sağlamaz. Yalnız güvendiğiniz ağlardaki sunucularla kullanın.
+
+## Klasör yapısı
+
+```
+app/
+  core/        ayarlar, veri modelleri, parola maskeleme
+  db/          SQLite bağlantısı ve sorgular
+  jobs/        iş yöneticisi (beklemeli ve arka plan çalıştırma)
+  mcp/         MCP araçları
+  ssh/         asyncssh ile bağlantı
+  summarizer/  log özetleme ve Ollama model yönetimi
+  main.py      sunucunun başlangıç noktası
+tests/
+  smoke_test.py
+```
+
+## Test
+
+```bash
+python -m tests.smoke_test
+```
+
+Test gerçek bir sunucuya bağlanmaz. Ulaşılamayan bir adrese istek atarak hata yolunu, parola maskelemeyi, çıktı ayrımını, arka plan işlerini ve parolasız bağlantı denemesini kontrol eder.
